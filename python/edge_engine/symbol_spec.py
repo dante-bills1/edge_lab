@@ -18,6 +18,8 @@ FALLBACK_SPECS: Dict[str, Dict[str, Any]] = {
     "Volatility 25 Index":    {"point": 0.01, "digits": 2, "spread_val": 1.98,  "trade_tick_size": 0.01, "trade_tick_value": 0.01, "volume_min": 0.01, "volume_max": 10.0,  "volume_step": 0.01,  "commission_per_lot": 0.0},
     "Volatility 10 Index":    {"point": 0.001,"digits": 3, "spread_val": 0.158, "trade_tick_size": 0.001,"trade_tick_value": 0.001,"volume_min": 0.1,  "volume_max": 100.0, "volume_step": 0.01,  "commission_per_lot": 0.0},
     "Step Index":             {"point": 0.1,  "digits": 1, "spread_val": 1.00,  "trade_tick_size": 0.1,  "trade_tick_value": 0.1,  "volume_min": 0.1,  "volume_max": 50.0,  "volume_step": 0.01,  "commission_per_lot": 0.0},
+    "XAUUSD":                 {"point": 0.01, "digits": 2, "spread_val": 0.50,  "trade_tick_size": 0.01, "trade_tick_value": 1.0,   "volume_min": 0.01, "volume_max": 10.0,  "volume_step": 0.01,  "commission_per_lot": 0.8},
+    "Gold":                   {"point": 0.01, "digits": 2, "spread_val": 0.50,  "trade_tick_size": 0.01, "trade_tick_value": 1.0,   "volume_min": 0.01, "volume_max": 10.0,  "volume_step": 0.01,  "commission_per_lot": 0.8},
 }
 
 _GENERIC = {"point": 0.01, "digits": 2, "spread_val": 2.0, "trade_tick_size": 0.01,

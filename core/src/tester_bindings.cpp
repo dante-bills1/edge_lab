@@ -184,6 +184,16 @@ PYBIND11_MODULE(edge_tester, m) {
         .value("INOUT",  DEAL_ENTRY_INOUT)
         .value("OUT_BY", DEAL_ENTRY_OUT_BY);
 
+    py::enum_<ENUM_DEAL_TYPE>(m, "DealType")
+        .value("BUY",        DEAL_TYPE_BUY)
+        .value("SELL",       DEAL_TYPE_SELL)
+        .value("BALANCE",    DEAL_TYPE_BALANCE)
+        .value("CREDIT",     DEAL_TYPE_CREDIT)
+        .value("CHARGE",     DEAL_TYPE_CHARGE)
+        .value("CORRECTION", DEAL_TYPE_CORRECTION)
+        .value("BONUS",      DEAL_TYPE_BONUS)
+        .value("COMMISSION", DEAL_TYPE_COMMISSION);
+
     py::enum_<ENUM_DEAL_REASON>(m, "DealReason")
         .value("CLIENT", DEAL_REASON_CLIENT)
         .value("EXPERT", DEAL_REASON_EXPERT)
@@ -236,6 +246,7 @@ PYBIND11_MODULE(edge_tester, m) {
         .def_readwrite("latency_min_ms",        &TesterConfig::latency_min_ms)
         .def_readwrite("latency_max_ms",        &TesterConfig::latency_max_ms)
         .def_readwrite("latency_seed",          &TesterConfig::latency_seed)
+        .def_readwrite("sl_slippage_points",    &TesterConfig::sl_slippage_points)
         .def_readwrite("verbose",               &TesterConfig::verbose);
 
     // ---- MqlTick ----

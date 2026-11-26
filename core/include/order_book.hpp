@@ -44,6 +44,7 @@ public:
         next_ticket_ = 100000;
         current_tick_ = MqlTick{};
         current_bar_index_ = 0;
+        current_tick_in_bar_ = 0;
     }
 
     void set_latency_config(const LatencyConfig& cfg) {
@@ -55,6 +56,12 @@ public:
 
     void set_open_prices_mode(bool b) { is_open_prices_mode_ = b; }
     bool is_open_prices_mode() const { return is_open_prices_mode_; }
+
+    void set_tick_mode(TickMode mode) { tick_mode_ = mode; }
+    TickMode tick_mode() const { return tick_mode_; }
+
+    void set_sl_slippage_points(double pts) { sl_slippage_points_ = std::max(0.0, pts); }
+    double sl_slippage_points() const { return sl_slippage_points_; }
 
     // MT5 Rollover swap application
     void apply_swap(double multiplier = 1.0) {
@@ -166,9 +173,10 @@ public:
     }
 
     // Update prices & evaluate intrabar triggers (Limits, Stops, SL, TP, Stopout)
-    void on_price_update(const MqlTick& tick, int32_t bar_index) {
+    void on_price_update(const MqlTick& tick, int32_t bar_index, int32_t tick_in_bar = 0) {
         current_tick_ = tick;
         current_bar_index_ = bar_index;
+        current_tick_in_bar_ = tick_in_bar;
 
         // 0. Process in-flight orders whose latency has elapsed
         _process_in_flight_orders();
@@ -310,7 +318,7 @@ private:
     // ----------------------------------------------------
     // Internal: Execute Instant Market Order
     // ----------------------------------------------------
-    bool _execute_market_deal(const MqlTradeRequest& req, MqlTradeResult& res) {
+    bool _execute_market_deal(const MqlTradeRequest& req, MqlTradeResult& res, double fill_price_override = 0.0) {
         double vol = symbol_.lot_normalize(req.volume);
         if (vol < symbol_.volume_min || vol > symbol_.volume_max) {
             res.retcode = TRADE_RETCODE_INVALID_VOLUME;
@@ -319,7 +327,9 @@ private:
         }
 
         bool is_buy = (req.type == ORDER_TYPE_BUY);
-        double fill_price = is_buy ? current_tick_.ask : current_tick_.bid;
+        double fill_price = (fill_price_override > EPSILON_PRICE)
+                            ? fill_price_override
+                            : (is_buy ? current_tick_.ask : current_tick_.bid);
         if (fill_price <= EPSILON_PRICE) {
             res.retcode = TRADE_RETCODE_MARKET_CLOSED;
             res.comment = "Zero/invalid market price";
@@ -367,7 +377,7 @@ private:
         // Record Deal
         Deal deal{};
         deal.ticket      = deal_ticket;
-        deal.order       = ord_ticket;
+        deal.order       = (req.order > 0) ? req.order : ord_ticket;
         deal.time        = current_tick_.time;
         deal.time_msc    = current_tick_.time_msc;
         deal.type        = is_buy ? DEAL_TYPE_BUY : DEAL_TYPE_SELL;
@@ -722,10 +732,18 @@ private:
                 fill_price = it->price_open;
             } else if (ot == ORDER_TYPE_BUY_STOP && current_tick_.ask >= it->price_open) {
                 triggered = true;
-                fill_price = current_tick_.ask; // Stop filled at market (slippage possible)
+                if (tick_mode_ == TickMode::EVERY_TICK || tick_mode_ == TickMode::OHLC_M1) {
+                    fill_price = (current_tick_in_bar_ == 0) ? current_tick_.ask : (it->price_open + sl_slippage_points_);
+                } else {
+                    fill_price = current_tick_.ask; // Stop filled at market (slippage possible)
+                }
             } else if (ot == ORDER_TYPE_SELL_STOP && current_tick_.bid <= it->price_open) {
                 triggered = true;
-                fill_price = current_tick_.bid;
+                if (tick_mode_ == TickMode::EVERY_TICK || tick_mode_ == TickMode::OHLC_M1) {
+                    fill_price = (current_tick_in_bar_ == 0) ? current_tick_.bid : (it->price_open - sl_slippage_points_);
+                } else {
+                    fill_price = current_tick_.bid;
+                }
             } else if (ot == ORDER_TYPE_BUY_STOP_LIMIT && current_tick_.ask >= it->price_open) {
                 // MT5: Once stop price is reached, convert to pending Buy Limit at price_stoplimit
                 it->type = ORDER_TYPE_BUY_LIMIT;
@@ -775,9 +793,10 @@ private:
                 req.tp      = it->tp;
                 req.type    = (ot == ORDER_TYPE_BUY_LIMIT || ot == ORDER_TYPE_BUY_STOP) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
                 req.comment = it->comment;
+                req.order   = it->ticket;
 
                 MqlTradeResult res{};
-                _execute_market_deal(req, res);
+                _execute_market_deal(req, res, fill_price);
 
                 it->state = ORDER_STATE_FILLED;
                 history_orders_.push_back(*it);
@@ -797,8 +816,15 @@ private:
             if (it->is_buy()) {
                 // Buy position exit: executed on Bid
                 if (it->sl > EPSILON_PRICE && current_tick_.bid <= it->sl) {
-                    // Triggered SL (simulate gap slippage if market opened/ticked below SL)
-                    double exit_p = std::min(it->sl, current_tick_.bid);
+                    double exit_p;
+                    if (tick_mode_ == TickMode::EVERY_TICK || tick_mode_ == TickMode::OHLC_M1) {
+                        // Synthetic intrabar wave: at tick 0 (bar open), handle true gap slippage;
+                        // at tick > 0, price crossed SL intrabar so fill at SL adjusted by configurable slippage.
+                        exit_p = (current_tick_in_bar_ == 0) ? std::min(it->sl, current_tick_.bid) : (it->sl - sl_slippage_points_);
+                    } else {
+                        // Real ticks: preserve exact arrival tick price
+                        exit_p = std::min(it->sl, current_tick_.bid);
+                    }
                     _close_position_internal(it, exit_p, it->volume, DEAL_REASON_SL);
                     closed = true;
                 } else if (it->tp > EPSILON_PRICE && current_tick_.bid >= it->tp) {
@@ -808,7 +834,13 @@ private:
             } else {
                 // Sell position exit: executed on Ask
                 if (it->sl > EPSILON_PRICE && current_tick_.ask >= it->sl) {
-                    double exit_p = std::max(it->sl, current_tick_.ask);
+                    double exit_p;
+                    if (tick_mode_ == TickMode::EVERY_TICK || tick_mode_ == TickMode::OHLC_M1) {
+                        exit_p = (current_tick_in_bar_ == 0) ? std::max(it->sl, current_tick_.ask) : (it->sl + sl_slippage_points_);
+                    } else {
+                        // Real ticks: preserve exact arrival tick price
+                        exit_p = std::max(it->sl, current_tick_.ask);
+                    }
                     _close_position_internal(it, exit_p, it->volume, DEAL_REASON_SL);
                     closed = true;
                 } else if (it->tp > EPSILON_PRICE && current_tick_.ask <= it->tp) {
@@ -931,6 +963,9 @@ private:
     uint64_t             rng_state_ = 42;
     std::vector<InFlightOrder> in_flight_orders_;
     int32_t              current_bar_index_ = 0;
+    int32_t              current_tick_in_bar_ = 0;
+    TickMode             tick_mode_ = TickMode::OPEN_PRICES;
+    double               sl_slippage_points_ = 0.0;
     bool                 is_open_prices_mode_ = false;
 };
 

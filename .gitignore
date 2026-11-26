@@ -37,3 +37,25 @@ ehthumbs.db
 Desktop.ini
 $RECYCLE.BIN/
 .DS_Store
+
+# Data files & tick caches
+data/
+*.parquet
+
+# Private strategies & research scripts
+python/edge_engine/strategies/
+examples/run_gold_breakout.py
+scripts/
+tests/test_gold_breakout.py
+reports/
+configs/
+*.json
+*.xlsx
+mt5/
+python/edge_engine/research/
+scratch/pine_script_v1.pine
+scratch/test_tick_modes.py
+tests/test_challenge_simulator.py
+tests/test_regime_hmm.py
+tests/test_stage5_strategies.py
+tests/test_stage6_strategies.py

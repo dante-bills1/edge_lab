@@ -51,6 +51,9 @@ struct TesterConfig {
     int32_t     latency_min_ms      = 0;
     int32_t     latency_max_ms      = 0;
     uint64_t    latency_seed        = 42;
+
+    // Slippage modeling
+    double      sl_slippage_points  = 0.0;
 };
 
 // ============================================================
@@ -163,6 +166,8 @@ public:
         account_ = std::make_unique<Account>(acct_cfg);
         book_    = std::make_unique<OrderBook>(*account_, sym_);
         book_->set_open_prices_mode(cfg.tick_mode == TickMode::OPEN_PRICES);
+        book_->set_tick_mode(cfg.tick_mode);
+        book_->set_sl_slippage_points(cfg.sl_slippage_points);
         last_swap_day_ = -1;
 
         // Configure latency simulation
@@ -255,7 +260,7 @@ public:
         if (current_tick_in_bar_ < static_cast<int32_t>(bar_ticks.size())) {
             const auto& tick = bar_ticks[current_tick_in_bar_];
             strategy_->ctx.current_tick = tick;
-            book_->on_price_update(tick, current_bar_idx_);
+            book_->on_price_update(tick, current_bar_idx_, current_tick_in_bar_);
             strategy_->OnTick();
             current_tick_in_bar_++;
 
@@ -303,9 +308,10 @@ public:
         }
 
         const auto& bar_ticks = (*tick_data_ptr_)[current_bar_idx_];
-        for (const auto& tick : bar_ticks) {
+        for (size_t t_idx = 0; t_idx < bar_ticks.size(); ++t_idx) {
+            const auto& tick = bar_ticks[t_idx];
             strategy_->ctx.current_tick = tick;
-            book_->on_price_update(tick, current_bar_idx_);
+            book_->on_price_update(tick, current_bar_idx_, static_cast<int32_t>(t_idx));
             strategy_->OnTick();
         }
         strategy_->OnBar();
