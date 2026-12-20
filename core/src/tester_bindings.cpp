@@ -247,6 +247,7 @@ PYBIND11_MODULE(edge_tester, m) {
         .def_readwrite("latency_max_ms",        &TesterConfig::latency_max_ms)
         .def_readwrite("latency_seed",          &TesterConfig::latency_seed)
         .def_readwrite("sl_slippage_points",    &TesterConfig::sl_slippage_points)
+        .def_readwrite("sl_slippage_price",     &TesterConfig::sl_slippage_price)
         .def_readwrite("verbose",               &TesterConfig::verbose);
 
     // ---- MqlTick ----

@@ -446,12 +446,12 @@ def test_13_every_tick_sl_synthetic_vs_gap(xauusd_symbol):
     assert out_deals[0].reason == et.DealReason.SL
     assert abs(out_deals[0].price - 1995.0) < 1e-4
 
-    # Subtest B: With configured slippage (0.15 points), fills at 1995.0 - 0.15 = 1994.85
+    # Subtest B: With configured slippage (15 points = $0.15 on XAUUSD point=0.01), fills at 1995.0 - 0.15 = 1994.85
     cfg_slip = et.TesterConfig()
     cfg_slip.initial_balance = 100000.0
     cfg_slip.leverage = 20
     cfg_slip.tick_mode = et.TickMode.EVERY_TICK
-    cfg_slip.sl_slippage_points = 0.15
+    cfg_slip.sl_slippage_points = 15.0
     res_slip = tester.run(IntrabarSLStrategy(), opens, highs, lows, closes, times, vols, spreads, sym, cfg_slip)
     out_slip = [d for d in res_slip.deals if d.entry == et.DealEntry.OUT]
     assert len(out_slip) == 1

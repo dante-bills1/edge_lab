@@ -52,8 +52,9 @@ struct TesterConfig {
     int32_t     latency_max_ms      = 0;
     uint64_t    latency_seed        = 42;
 
-    // Slippage modeling
+    // Slippage modeling (points scaled by symbol.point; price is raw price delta)
     double      sl_slippage_points  = 0.0;
+    double      sl_slippage_price   = 0.0;
 };
 
 // ============================================================
@@ -163,11 +164,31 @@ public:
         if (cfg.commission_per_lot > 0.0)
             sym_.commission_per_lot = cfg.commission_per_lot;
 
+        if (!spread_series_ && sym_.spread_val <= 0.0 && sym_.point > 0.0) {
+            bool has_bar_spread = false;
+            for (int32_t i = 0; i < n; ++i) {
+                if (bars[i].spread > 0) {
+                    has_bar_spread = true;
+                    break;
+                }
+            }
+            if (has_bar_spread) {
+                spread_storage_.resize(n);
+                for (int32_t i = 0; i < n; ++i) {
+                    spread_storage_[i] = bars[i].spread > 0
+                        ? static_cast<double>(bars[i].spread) * sym_.point
+                        : 0.0;
+                }
+                spread_series_ = spread_storage_.data();
+            }
+        }
+
         account_ = std::make_unique<Account>(acct_cfg);
         book_    = std::make_unique<OrderBook>(*account_, sym_);
         book_->set_open_prices_mode(cfg.tick_mode == TickMode::OPEN_PRICES);
         book_->set_tick_mode(cfg.tick_mode);
         book_->set_sl_slippage_points(cfg.sl_slippage_points);
+        book_->set_sl_slippage_price(cfg.sl_slippage_price);
         last_swap_day_ = -1;
 
         // Configure latency simulation
@@ -212,7 +233,7 @@ public:
                 throw std::runtime_error("TickMode::REAL_TICKS was specified, but no real tick data was provided.");
             } else {
                 synth_ticks_ = TickGenerator::generate_all(
-                    bars, spread_series, n, sym_.spread_val,
+                    bars, spread_series_, n, sym_.spread_val,
                     cfg.tick_mode, bar_duration_ms);
                 tick_data_ptr_ = &synth_ticks_;
             }

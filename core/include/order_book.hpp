@@ -62,6 +62,9 @@ public:
 
     void set_sl_slippage_points(double pts) { sl_slippage_points_ = std::max(0.0, pts); }
     double sl_slippage_points() const { return sl_slippage_points_; }
+    void set_sl_slippage_price(double px) { sl_slippage_price_ = std::max(0.0, px); }
+    double sl_slippage_price() const { return sl_slippage_price_; }
+    double _sl_slip_price() const { return sl_slippage_price_ + sl_slippage_points_ * symbol_.point; }
 
     // MT5 Rollover swap application
     void apply_swap(double multiplier = 1.0) {
@@ -733,14 +736,14 @@ private:
             } else if (ot == ORDER_TYPE_BUY_STOP && current_tick_.ask >= it->price_open) {
                 triggered = true;
                 if (tick_mode_ == TickMode::EVERY_TICK || tick_mode_ == TickMode::OHLC_M1) {
-                    fill_price = (current_tick_in_bar_ == 0) ? current_tick_.ask : (it->price_open + sl_slippage_points_);
+                    fill_price = (current_tick_in_bar_ == 0) ? current_tick_.ask : (it->price_open + _sl_slip_price());
                 } else {
                     fill_price = current_tick_.ask; // Stop filled at market (slippage possible)
                 }
             } else if (ot == ORDER_TYPE_SELL_STOP && current_tick_.bid <= it->price_open) {
                 triggered = true;
                 if (tick_mode_ == TickMode::EVERY_TICK || tick_mode_ == TickMode::OHLC_M1) {
-                    fill_price = (current_tick_in_bar_ == 0) ? current_tick_.bid : (it->price_open - sl_slippage_points_);
+                    fill_price = (current_tick_in_bar_ == 0) ? current_tick_.bid : (it->price_open - _sl_slip_price());
                 } else {
                     fill_price = current_tick_.bid;
                 }
@@ -820,7 +823,7 @@ private:
                     if (tick_mode_ == TickMode::EVERY_TICK || tick_mode_ == TickMode::OHLC_M1) {
                         // Synthetic intrabar wave: at tick 0 (bar open), handle true gap slippage;
                         // at tick > 0, price crossed SL intrabar so fill at SL adjusted by configurable slippage.
-                        exit_p = (current_tick_in_bar_ == 0) ? std::min(it->sl, current_tick_.bid) : (it->sl - sl_slippage_points_);
+                        exit_p = (current_tick_in_bar_ == 0) ? std::min(it->sl, current_tick_.bid) : (it->sl - _sl_slip_price());
                     } else {
                         // Real ticks: preserve exact arrival tick price
                         exit_p = std::min(it->sl, current_tick_.bid);
@@ -836,7 +839,7 @@ private:
                 if (it->sl > EPSILON_PRICE && current_tick_.ask >= it->sl) {
                     double exit_p;
                     if (tick_mode_ == TickMode::EVERY_TICK || tick_mode_ == TickMode::OHLC_M1) {
-                        exit_p = (current_tick_in_bar_ == 0) ? std::max(it->sl, current_tick_.ask) : (it->sl + sl_slippage_points_);
+                        exit_p = (current_tick_in_bar_ == 0) ? std::max(it->sl, current_tick_.ask) : (it->sl + _sl_slip_price());
                     } else {
                         // Real ticks: preserve exact arrival tick price
                         exit_p = std::max(it->sl, current_tick_.ask);
@@ -966,6 +969,7 @@ private:
     int32_t              current_tick_in_bar_ = 0;
     TickMode             tick_mode_ = TickMode::OPEN_PRICES;
     double               sl_slippage_points_ = 0.0;
+    double               sl_slippage_price_  = 0.0;
     bool                 is_open_prices_mode_ = false;
 };
 

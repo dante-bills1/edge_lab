@@ -154,3 +154,119 @@ def test_oca_pending_order_cancellation(xauusd_symbol):
     assert len(in_deals) == 1
     # Check that Buy Stop was filled at market Ask (2010.0 or higher)
     assert in_deals[0].price >= 2010.0
+
+
+def test_sl_slippage_points_scaled_by_symbol_point():
+    """Verify sl_slippage_points=10 on 5-digit FX (point=1e-5) shifts intrabar SL by 0.00010, not 10.0."""
+    sym = et.SymbolSpec()
+    sym.name = "EURUSD"
+    sym.point = 1e-5
+    sym.digits = 5
+    sym.trade_tick_size = 1e-5
+    sym.trade_tick_value = 1.0
+    sym.spread_val = 0.0
+    sym.volume_min = 0.01
+    sym.volume_max = 100.0
+    sym.volume_step = 0.01
+
+    cfg = et.TesterConfig()
+    cfg.initial_balance = 100000.0
+    cfg.leverage = 30
+    cfg.tick_mode = et.TickMode.EVERY_TICK
+    cfg.sl_slippage_points = 10.0  # 10 MT5 points = 1.0 pip = 0.00010
+
+    # Bar 0: enter Buy @ 1.10000, SL = 1.09500. Bar 1: open=1.10000 (above SL), low drops intrabar to 1.09000
+    opens = np.array([1.10000, 1.10000], dtype=np.float64)
+    highs = np.array([1.10200, 1.10100], dtype=np.float64)
+    lows = np.array([1.09800, 1.09000], dtype=np.float64)
+    closes = np.array([1.10000, 1.09200], dtype=np.float64)
+    times = np.array([100000, 100900], dtype=np.int64)
+    vols = np.array([100, 100], dtype=np.int64)
+    spreads = np.array([0, 0], dtype=np.int32)
+
+    class BuySLStrat(et.Strategy):
+        def on_bar(self):
+            if self.ctx_bar == 0:
+                self.trade.buy(1.0, 1.09500, 0.0)
+
+    res_buy = et.Tester().run(BuySLStrat(), opens, highs, lows, closes, times, vols, spreads, sym, cfg)
+    out_buy = [d for d in res_buy.deals if d.entry == et.DealEntry.OUT]
+    assert len(out_buy) == 1
+    assert out_buy[0].reason == et.DealReason.SL
+    assert abs(out_buy[0].price - 1.09490) < 1e-7
+
+    # Also test Sell intrabar SL fill shifts UP by +0.00010 (1.10500 -> 1.10510)
+    opens_s = np.array([1.10000, 1.10000], dtype=np.float64)
+    highs_s = np.array([1.10200, 1.11000], dtype=np.float64)
+    lows_s = np.array([1.09800, 1.09900], dtype=np.float64)
+    closes_s = np.array([1.10000, 1.10800], dtype=np.float64)
+
+    class SellSLStrat(et.Strategy):
+        def on_bar(self):
+            if self.ctx_bar == 0:
+                self.trade.sell(1.0, 1.10500, 0.0)
+
+    res_sell = et.Tester().run(SellSLStrat(), opens_s, highs_s, lows_s, closes_s, times, vols, spreads, sym, cfg)
+    out_sell = [d for d in res_sell.deals if d.entry == et.DealEntry.OUT]
+    assert len(out_sell) == 1
+    assert out_sell[0].reason == et.DealReason.SL
+    assert abs(out_sell[0].price - 1.10510) < 1e-7
+
+    # Also verify explicit raw sl_slippage_price still works as raw price offset
+    cfg_px = et.TesterConfig()
+    cfg_px.initial_balance = 100000.0
+    cfg_px.leverage = 30
+    cfg_px.tick_mode = et.TickMode.EVERY_TICK
+    cfg_px.sl_slippage_price = 0.00025
+    res_px = et.Tester().run(BuySLStrat(), opens, highs, lows, closes, times, vols, spreads, sym, cfg_px)
+    out_px = [d for d in res_px.deals if d.entry == et.DealEntry.OUT]
+    assert len(out_px) == 1
+    assert abs(out_px[0].price - 1.09475) < 1e-7
+
+
+def test_bar_spread_fallback_when_spread_val_zero_and_no_spread_series():
+    """Verify bars[i].spread * sym.point is applied automatically when spread_series=None and sym.spread_val=0."""
+    sym = et.SymbolSpec()
+    sym.name = "US100.cash"
+    sym.point = 0.01
+    sym.digits = 2
+    sym.trade_tick_size = 0.01
+    sym.trade_tick_value = 0.01
+    sym.spread_val = 0.0  # Unset fixed spread -> should fall back to bars[i].spread * point
+    sym.volume_min = 0.01
+    sym.volume_max = 100.0
+    sym.volume_step = 0.01
+
+    cfg = et.TesterConfig()
+    cfg.initial_balance = 100000.0
+    cfg.leverage = 30
+    cfg.tick_mode = et.TickMode.EVERY_TICK
+
+    opens = np.array([20000.0, 20000.0, 20000.0], dtype=np.float64)
+    highs = np.array([20001.0, 20001.0, 20001.0], dtype=np.float64)
+    lows = np.array([19999.0, 19999.0, 19999.0], dtype=np.float64)
+    closes = np.array([20000.0, 20000.0, 20000.0], dtype=np.float64)
+    times = np.array([1700000000, 1700000900, 1700001800], dtype=np.int64)
+    vols = np.array([100, 100, 100], dtype=np.int64)
+    spreads = np.array([150, 150, 150], dtype=np.int32)  # 150 * 0.01 = 1.50 index pts
+
+    class RoundTripBuy(et.Strategy):
+        def on_bar(self):
+            if self.ctx_bar == 0:
+                self.trade.buy(1.0, 0.0, 0.0)
+            elif self.ctx_bar == 1 and self.trade.positions_total() > 0:
+                for p in list(self.trade.positions()):
+                    self.trade.position_close(p.ticket)
+
+    res = et.Tester().run(RoundTripBuy(), opens, highs, lows, closes, times, vols, spreads, sym, cfg)
+    in_d = [d for d in res.deals if d.entry == et.DealEntry.IN]
+    out_d = [d for d in res.deals if d.entry == et.DealEntry.OUT]
+    assert len(in_d) == 1 and len(out_d) == 1
+    assert abs((in_d[0].price - out_d[0].price) - 1.50) < 1e-6
+
+    # When explicit sym.spread_val > 0 is set, sym.spread_val wins over bar spreads
+    sym.spread_val = 0.25
+    res_fixed = et.Tester().run(RoundTripBuy(), opens, highs, lows, closes, times, vols, spreads, sym, cfg)
+    in_f = [d for d in res_fixed.deals if d.entry == et.DealEntry.IN]
+    out_f = [d for d in res_fixed.deals if d.entry == et.DealEntry.OUT]
+    assert abs((in_f[0].price - out_f[0].price) - 0.25) < 1e-6
