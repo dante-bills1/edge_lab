@@ -206,13 +206,20 @@ public:
         for (int32_t i = 0; i < n_bars; ++i) {
             double sp = (spread_series && spread_series[i] >= 0.0)
                         ? spread_series[i] : default_spread;
+            int64_t this_dur_ms = bar_duration_ms;
+            if (i + 1 < n_bars && bars[i + 1].time > bars[i].time) {
+                int64_t next_diff_ms = (bars[i + 1].time - bars[i].time) * 1000LL;
+                if (next_diff_ms < this_dur_ms) {
+                    this_dur_ms = next_diff_ms;
+                }
+            }
 
             if (mode == TickMode::EVERY_TICK) {
                 result.push_back(generate_bar_ticks(
-                    bars[i], sp, bars[i].time * 1000LL, bar_duration_ms));
+                    bars[i], sp, bars[i].time * 1000LL, this_dur_ms));
             } else if (mode == TickMode::OHLC_M1) {
                 result.push_back(generate_ohlc_m1_ticks(
-                    bars[i], sp, bars[i].time * 1000LL, bar_duration_ms));
+                    bars[i], sp, bars[i].time * 1000LL, this_dur_ms));
             } else {
                 // OPEN_PRICES: single tick per bar
                 result.push_back({ generate_open_tick(bars[i], sp) });
@@ -223,20 +230,28 @@ public:
 
     /**
      * Infer bar duration in ms from bar timestamps.
+     * Samples across the dataset and takes the minimum positive diff (robust to sparse warmup bars).
      * Falls back to M5 (300,000 ms) if insufficient data.
      */
     static int64_t infer_bar_duration_ms(const MqlRates* bars, int32_t n) {
         if (n < 2) return 300000LL;
-        // Take median of first 10 diffs to be robust to gaps
-        std::vector<int64_t> diffs;
-        int32_t check = std::min(n - 1, 10);
-        for (int32_t i = 0; i < check; ++i) {
-            int64_t diff = (bars[i+1].time - bars[i].time) * 1000LL;
-            if (diff > 0) diffs.push_back(diff);
+        int64_t min_diff = INT64_MAX;
+        int32_t step = std::max<int32_t>(1, (n - 1) / 500);
+        for (int32_t i = 0; i < n - 1; i += step) {
+            int64_t diff = (bars[i + 1].time - bars[i].time) * 1000LL;
+            if (diff > 0 && diff < min_diff) {
+                min_diff = diff;
+            }
         }
-        if (diffs.empty()) return 300000LL;
-        std::sort(diffs.begin(), diffs.end());
-        return diffs[diffs.size() / 2];
+        // Also check the last 20 diffs in case early history was coarser (e.g. D1 warmup -> M15)
+        int32_t tail_start = std::max<int32_t>(0, n - 21);
+        for (int32_t i = tail_start; i < n - 1; ++i) {
+            int64_t diff = (bars[i + 1].time - bars[i].time) * 1000LL;
+            if (diff > 0 && diff < min_diff) {
+                min_diff = diff;
+            }
+        }
+        return (min_diff == INT64_MAX) ? 300000LL : min_diff;
     }
 };
 
